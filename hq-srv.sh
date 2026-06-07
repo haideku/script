@@ -1,17 +1,9 @@
 #!/bin/bash
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/common.sh"
 
-if [[ $EUID -ne 0 ]]; then
-	echo "Запусти от root" >$2
-	exit 1
-fi
-
-ALL_IFACES=()
-for iface in $(ls /sys/class/net | sort); do
-	[[ "$iface" == "lo" ]] && continue
-	ALL_IFACES+=("$iface")
-done
-
-LAN1="${ALL_IFACES[0]}"
+require_root
+discover_interfaces
 
 echo "Введите hostname: (hq-srv.au-team.irpo)"
 read HOSTNAME
@@ -24,36 +16,20 @@ hostnamectl set-hostname $HOSTNAME
 
 VLAN="$LAN1.100"
 
-mkdir -p /etc/net/ifaces/$LAN1
+configure_eth_iface "$LAN1"
+configure_vlan "$LAN1" "100" "$LAN1_IP" "$LAN1_ROUTE"
 
-echo "TYPE=eth" > /etc/net/ifaces/$LAN1/options
+write_resolv "$VLAN" "nameserver 8.8.8.8" "nameserver 77.88.8.8"
 
-mkdir -p /etc/net/ifaces/$VLAN
+restart_network
 
-echo "TYPE=vlan" > /etc/net/ifaces/$VLAN/options
-echo "HOST=$LAN1" >> /etc/net/ifaces/$VLAN/options
-echo "VID=100" >> /etc/net/ifaces/$VLAN/options
+create_user "sshuser" "P@ssw0rd" "2026"
 
+system_update
 
-echo "$LAN1_IP" > /etc/net/ifaces/$VLAN/ipv4address
-echo "$LAN1_ROUTE" > /etc/net/ifaces/$VLAN/ipv4route
-echo "nameserver 8.8.8.8" > /etc/net/ifaces/$VLAN/resolv.conf
-echo "nameserver 77.88.8.8" >> /etc/net/ifaces/$VLAN/resolv.conf
+harden_ssh 2026 2 "sshuser"
 
-systemctl restart network
-
-useradd sshuser -u 2026
-echo "sshuser:P@ssw0rd"|chpasswd
-usermod -aG wheel sshuser
-echo "sshuser ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/sshuser
-
-apt-get update && apt-get dist-upgrade -y
-
-echo "Authorized access only" > /etc/openssh/banner
-echo -e "Port 2026\nMaxAuthTries 2\nAllowUsers sshuser\nBanner /etc/openssh/banner\n" >> /etc/openssh/sshd_config
-systemctl restart sshd.service
-
-apt-get update && apt-get install dnsmasq -y
+apt-get update && install_packages dnsmasq
 
 cat <<'EOF' > /etc/dnsmasq.conf
 no-hosts
@@ -75,15 +51,8 @@ EOF
 
 systemctl enable --now dnsmasq.service
 
-timedatectl set-timezone Asia/Vladivostok
-systemctl restart network
-
-
-sed -i "s/^pool/#pool/" /etc/chrony.conf
-echo "server 172.16.1.1 iburst" >> /etc/chrony.conf
-systemctl restart chronyd
-
-
-
+set_timezone
+restart_network
+configure_chrony "172.16.1.1"
 
 exec bash

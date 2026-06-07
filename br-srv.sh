@@ -1,17 +1,9 @@
 #!/bin/bash
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/common.sh"
 
-if [[ $EUID -ne 0 ]]; then
-	echo "Запусти от root" >$2
-	exit 1
-fi
-
-ALL_IFACES=()
-for iface in $(ls /sys/class/net | sort); do
-	[[ "$iface" == "lo" ]] && continue
-	ALL_IFACES+=("$iface")
-done
-
-LAN1="${ALL_IFACES[0]}"
+require_root
+discover_interfaces
 
 echo "Введите hostname: (br-srv.au-team.irpo)"
 read HOSTNAME
@@ -22,33 +14,19 @@ read LAN_ROUTE
 
 hostnamectl set-hostname $HOSTNAME
 
-mkdir -p /etc/net/ifaces/$LAN1
+configure_eth_iface "$LAN1" "$LAN_IP" "$LAN_ROUTE"
+write_resolv "$LAN1" "search au-team.irpo" "nameserver 192.168.100.2"
 
-echo "$LAN_IP" > /etc/net/ifaces/$LAN1/ipv4address
-echo "$LAN_ROUTE" > /etc/net/ifaces/$LAN1/ipv4route
-echo "TYPE=eth" > /etc/net/ifaces/$LAN1/options
-echo $'search au-team.irpo\nnameserver 192.168.100.2' > /etc/net/ifaces/$LAN1/resolv.conf
-systemctl restart network
+restart_network
 
-apt-get update && apt-get dist-upgrade -y
+system_update
 
-useradd sshuser -u 2026
-echo "sshuser:P@ssw0rd"|chpasswd
-usermod -aG wheel sshuser
-echo "sshuser ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/sshuser
+create_user "sshuser" "P@ssw0rd" "2026"
 
-echo "Authorized access only" > /etc/openssh/banner
-echo -e "Port 2026\nMaxAuthTries 2\nAllowUsers sshuser\nBanner /etc/openssh/banner\n" >> /etc/openssh/sshd_config
-systemctl restart sshd.service
+harden_ssh 2026 2 "sshuser"
 
-
-timedatectl set-timezone Asia/Vladivostok
-systemctl restart network
-
-sed -i "s/^pool/#pool/" /etc/chrony.conf
-echo "server 172.16.2.1 iburst" >> /etc/chrony.conf
-systemctl restart chronyd
-
-
+set_timezone
+restart_network
+configure_chrony "172.16.2.1"
 
 exec bash
