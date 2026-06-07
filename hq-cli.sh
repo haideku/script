@@ -1,47 +1,26 @@
 #!/bin/bash
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/common.sh"
 
-if [[ $EUID -ne 0 ]]; then
-	echo "Запусти от root" >$2
-	exit 1
-fi
+require_root
+discover_interfaces
 
-ALL_IFACES=()
-for iface in $(ls /sys/class/net | sort); do
-	[[ "$iface" == "lo" ]] && continue
-	ALL_IFACES+=("$iface")
-done
-
-LAN1="${ALL_IFACES[0]}"
-
-echo "Введите hostname: (hq-cli.au-team.irpo"
+echo "Введите hostname: (hq-cli.au-team.irpo)"
 read HOSTNAME
 
 hostnamectl set-hostname $HOSTNAME
 
-VLAN="$LAN1.200"
+configure_eth_iface "$LAN1"
+configure_vlan "$LAN1" "200" "" "" "BOOTPROTO=dhcp"
 
+set_timezone
+restart_network
 
-mkdir -p /etc/net/ifaces/$LAN1
+system_update
 
-mkdir -p /etc/net/ifaces/$VLAN
-
-echo "TYPE=eth" > /etc/net/ifaces/$LAN1/options
-echo "TYPE=vlan" > /etc/net/ifaces/$VLAN/options
-echo "HOST=$LAN1" >> /etc/net/ifaces/$VLAN/options
-echo "VID=200" >> /etc/net/ifaces/$VLAN/options
-echo "BOOTPROTO=dhcp" >> /etc/net/ifaces/$VLAN/options
-
-timedatectl set-timezone Asia/Vladivostok
-systemctl restart network
-
-apt-get update && apt-get dist-upgrade -y
-
-sed -i "s/^pool/#pool/" /etc/chrony.conf
-echo "server 172.16.1.1 iburst" >> /etc/chrony.conf
-systemctl restart chronyd
+configure_chrony "172.16.1.1"
 
 echo "172.16.1.1 web.au-team.irpo" >> /etc/hosts
 echo "172.16.2.1 docker.au-team.irpo" >> /etc/hosts
-
 
 exec bash

@@ -1,24 +1,15 @@
 #!/bin/bash
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/common.sh"
 
-if [[ $EUID -ne 0 ]]; then
-	echo "Запусти от root" >$2
-	exit 1
-fi
+require_root
 
 WAN=$(ip route show default 2>/dev/null | awk '{print $5; exit}') || true
 if [[ -z "$WAN" ]]; then
 	WAN=$(ip -o link show up | awk -F': ' '{print $2}' | grep -v lo | head -1)
 fi
 
-ALL_IFACES=()
-for iface in $(ls /sys/class/net | sort); do
-	[[ "$iface" == "lo" ]] && continue
-	[[ "$iface" == "$WAN" ]] && continue
-	ALL_IFACES+=("$iface")
-done
-
-LAN1="${ALL_IFACES[0]}"
-LAN2="${ALL_IFACES[1]}"
+discover_interfaces "$WAN"
 
 echo "Введите hostname: (ISP)"
 read HOSTNAME
@@ -50,37 +41,24 @@ echo "ONBOOT=yes" >> /etc/net/ifaces/$WAN/options
 
 cat "/etc/net/ifaces/$WAN/options"
 
-for iface in "$LAN1" "$LAN2"; do
-	mkdir -p "/etc/net/ifaces/$iface"
-	echo "TYPE=eth" > "/etc/net/ifaces/$iface/options"
-done
+configure_eth_iface "$LAN1" "$LAN1_IP" "$LAN1_ROUTE"
+configure_eth_iface "$LAN2" "$LAN2_IP" "$LAN2_ROUTE"
 
-echo "$LAN1_IP" > "/etc/net/ifaces/$LAN1/ipv4address"
-echo "$LAN2_IP" > "/etc/net/ifaces/$LAN2/ipv4address"
+write_resolv "$WAN" "nameserver	8.8.8.8"
 
-echo "$LAN1_ROUTE" > "/etc/net/ifaces/$LAN1/ipv4route"
-echo "$LAN2_ROUTE" > "/etc/net/ifaces/$LAN2/ipv4route"
+system_update
+install_packages iptables
 
-echo "nameserver	8.8.8.8" > "/etc/net/ifaces/$WAN/resolv.conf"
+setup_source_nat "$LAN1_NET" "$WAN"
+setup_source_nat "$LAN2_NET" "$WAN"
 
-apt-get update && apt-get dist-upgrade -y
-apt-get install iptables -y
-
-iptables -t nat -A POSTROUTING -s "$LAN1_NET" -o "$WAN" -j MASQUERADE
-iptables -t nat -A POSTROUTING -s "$LAN2_NET" -o "$WAN" -j MASQUERADE
-
-iptables-save >> /etc/sysconfig/iptables
+save_iptables
 systemctl enable --now iptables.service
 
 iptables -t nat -L -n -v
 
-
-sed -i 's/^net\.ipv4\.ip_forward = 0/net.ipv4.ip_forward = 1/' /etc/net/sysctl.conf
-if ! grep -q '^net\.ipv4\.ip_forward = 1' /etc/net/sysctl.conf; then
-	echo 'net.ipv4.ip_forward = 1' >> /etc/net/sysctl.conf
-fi
-
-systemctl restart network
+enable_ip_forwarding
+restart_network
 
 sysctl net.ipv4.ip_forward
 

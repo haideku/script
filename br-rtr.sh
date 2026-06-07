@@ -1,20 +1,9 @@
 #!/bin/bash
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/common.sh"
 
-if [[ $EUID -ne 0 ]]; then
-	echo "Запусти от root" >$2
-	exit 1
-fi
-
-
-
-ALL_IFACES=()
-for iface in $(ls /sys/class/net | sort); do
-	[[ "$iface" == "lo" ]] && continue
-	ALL_IFACES+=("$iface")
-done
-
-LAN1="${ALL_IFACES[0]}"
-LAN2="${ALL_IFACES[1]}"
+require_root
+discover_interfaces
 
 echo "Введите hostname: (br-rtr.au-team.irpo)"
 read HOSTNAME
@@ -30,62 +19,32 @@ read LAN1_ROUTE
 
 hostnamectl set-hostname $HOSTNAME
 
-mkdir -p "/etc/net/ifaces/$LAN1"
-mkdir -p "/etc/net/ifaces/$LAN2"
+configure_eth_iface "$LAN1" "$LAN1_IP" "$LAN1_ROUTE"
+configure_eth_iface "$LAN2" "$LAN2_IP"
 
+write_resolv "$LAN1" "nameserver	77.88.8.8" "nameserver	8.8.8.8"
 
-echo "TYPE=eth" > "/etc/net/ifaces/$LAN1/options"
-echo "$LAN1_IP" > "/etc/net/ifaces/$LAN1/ipv4address"
-echo "$LAN2_IP" > "/etc/net/ifaces/$LAN2/ipv4address"
-echo "$LAN1_ROUTE" > "/etc/net/ifaces/$LAN1/ipv4route"
-
-
-echo "TYPE=eth" > "/etc/net/ifaces/$LAN2/options"
-echo "nameserver	77.88.8.8" > "/etc/net/ifaces/$LAN1/resolv.conf"
-echo "nameserver	8.8.8.8" >> "/etc/net/ifaces/$LAN/resolv.conf"
-
-
-sed -i 's/^net\.ipv4\.ip_forward = 0/net.ipv4.ip_forward = 1/' /etc/net/sysctl.conf
-if ! grep -q '^net\.ipv4\.ip_forward = 1' /etc/net/sysctl.conf; then
-	echo 'net.ipv4.ip_forward = 1' >> /etc/net/sysctl.conf
-fi
-
-mkdir -p "/etc/net/ifaces/gre1"
+enable_ip_forwarding
 
 echo "Введите IP HQ-RTR для GRE туннеля (например 172.16.1.2):"
 read HQ_IP
 
-echo "TYPE=iptun" > /etc/net/ifaces/gre1/options
-echo "TUNTYPE=gre" >> /etc/net/ifaces/gre1/options
-echo "TUNLOCAL=$LAN1_IP" >> /etc/net/ifaces/gre1/options
-echo "TUNREMOTE=$HQ_IP" >> /etc/net/ifaces/gre1/options
-echo "TUNOPTIONS='ttl 64'" >> /etc/net/ifaces/gre1/options
-echo "HOST=$LAN1" >> /etc/net/ifaces/gre1/options
-
-echo "Введите IP и префикс для GRE туннеля: (10.10.10.2/30)
+echo "Введите IP и префикс для GRE туннеля: (10.10.10.2/30)"
 read GRE_IP
 
-echo "$GRE_IP" > "/etc/net/ifaces/gre1/ipv4address"
+setup_gre_tunnel "gre1" "$LAN1_IP" "$HQ_IP" "$LAN1" "$GRE_IP"
 
-systemctl restart network
+restart_network
 
-useradd net_admin
-echo "net_admin:P@ssw0rd"|chpasswd
-usermod -aG wheel net_admin
-echo "net_admin ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/net_admin
+create_user "net_admin" "P@ssw0rd"
 
-apt-get update && apt-get dist-upgrade -y
-apt-get install iptables -y
+system_update
+install_packages iptables
 
-iptables -t nat -A POSTROUTING -o $LAN1 -j MASQUERADE
-iptables-save >> /etc/sysconfig/iptables
-systemctl enable --now iptables.service
+setup_nat_masquerade "$LAN1"
 
 apt-get update
-apt-get install frr -y
-
-sed -i "s/ospfd=no/ospfd=yes/g" /etc/frr/daemons
-systemctl enable --now frr.service
+setup_frr_ospf
 
 cat <<'EOF' > /etc/frr/frr.conf
 frr default trditional
@@ -109,21 +68,12 @@ EOF
 
 systemctl restart frr
 
-timedatectl set-timezone Asia/Vladivostok
-systemctl restart network
+set_timezone
+restart_network
+configure_chrony "172.16.2.1"
 
-sed -i "s/^pool/#pool/" /etc/chrony.conf
-echo "server 172.16.2.1 iburst" >> /etc/chrony.conf
-systemctl restart chronyd
-
-
-iptables -t nat -A PREROUTING -i $LAN1 -p tcp --dport 2026 -j DNAT --to-destination 192.168.100.2:2026
-iptables -t nat -A PREROUTING -i $LAN1 -p tcp --dport 8080 -j DNAT --to-destination 192.168.100.2:80
-iptables-save >> /etc/sysconfig/iptables
-
+add_port_forward "$LAN1" 2026 "192.168.100.2:2026"
+add_port_forward "$LAN1" 8080 "192.168.100.2:80"
+save_iptables
 
 exec bash
-
-
-
-

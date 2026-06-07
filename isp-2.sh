@@ -1,25 +1,18 @@
 #!/bin/bash
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/common.sh"
 
-if [[ $EUID -ne 0 ]]; then
-	echo "Запусти от root" >$2
-	exit 1
-fi
+require_root
 
-sed -i 's/^pool/#pool/' /etc/chrony.conf
-cat <<'EOF' >> /etc/chrony.conf
-server ntp0.ntp-servers.net iburst prefer minstratum 4
-local stratum 5
-allow 0.0.0.0/0
-EOF
-
+configure_chrony "ntp0.ntp-servers.net"
+# Append additional chrony directives beyond what configure_chrony sets
+sed -i '/^server ntp0.ntp-servers.net/s/$/ prefer minstratum 4/' /etc/chrony.conf
+echo "local stratum 5" >> /etc/chrony.conf
+echo "allow 0.0.0.0/0" >> /etc/chrony.conf
 systemctl restart chronyd
 
-apt-get update && apt-get dist-upgrade -y
-
-apt-get install apache2-htpasswd -y
-
-
-apt-get install nginx -y
+system_update
+install_packages apache2-htpasswd nginx
 
 cat <<'EOF' > /etc/nginx/sites-available.d/default.conf
 server {
@@ -47,17 +40,4 @@ systemctl enable --now nginx
 echo "Введите пароль для WEB"
 htpasswd -c /etc/nginx/.htpasswd WEB
 
-
-
-
 systemctl restart nginx
-
-
-
-
-
-
-
-
-
-
