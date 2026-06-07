@@ -1,7 +1,10 @@
 #!/bin/bash
+set -euo pipefail
+
+die() { echo "ОШИБКА: $*" >&2; exit 1; }
 
 if [[ $EUID -ne 0 ]]; then
-	echo "Запусти от root" >$2
+	echo "Запусти от root" >&2
 	exit 1
 fi
 
@@ -17,6 +20,8 @@ for iface in $(ls /sys/class/net | sort); do
 	ALL_IFACES+=("$iface")
 done
 
+[[ ${#ALL_IFACES[@]} -ge 2 ]] || die "Нужно минимум 2 сетевых интерфейса, найдено: ${#ALL_IFACES[@]}"
+
 LAN1="${ALL_IFACES[0]}"
 LAN2="${ALL_IFACES[1]}"
 
@@ -24,14 +29,17 @@ VLAN_PARENT="$LAN2"
 
 echo "Введите hostname: (hq-rtr.au-team.irpo)"
 read HOSTNAME
+[[ -n "$HOSTNAME" ]] || die "Hostname не может быть пустым"
 
 echo "Введите IP и префикс для LAN1-интерфейса (например 172.16.1.2/28):"
 read LAN1_IP
+[[ -n "$LAN1_IP" ]] || die "IP-адрес LAN1 не может быть пустым"
 
 echo "Введите маршрут для LAN1-интерфейса (default via 172.16.1.1):"
 read LAN1_ROUTE
+[[ -n "$LAN1_ROUTE" ]] || die "Маршрут LAN1 не может быть пустым"
 
-hostnamectl set-hostname $HOSTNAME
+hostnamectl set-hostname "$HOSTNAME"
 
 mkdir -p "/etc/net/ifaces/$LAN1"
 mkdir -p "/etc/net/ifaces/$LAN2"
@@ -85,6 +93,7 @@ mkdir -p "/etc/net/ifaces/gre1"
 
 echo "Введите IP br-rtr для gre туннеля: (172.16.2.2)"
 read BR_IP
+[[ -n "$BR_IP" ]] || die "IP br-rtr не может быть пустым"
 
 echo "TYPE=iptun" > /etc/net/ifaces/gre1/options
 echo "TUNTYPE=gre" >> /etc/net/ifaces/gre1/options
@@ -95,6 +104,7 @@ echo "HOST=$LAN1" >> /etc/net/ifaces/gre1/options
 
 echo "Введите IP и префикс для gre туннеля: (10.10.10.1/30)"
 read GRE_IP
+[[ -n "$GRE_IP" ]] || die "IP GRE-туннеля не может быть пустым"
 echo "$GRE_IP" > "/etc/net/ifaces/gre1/ipv4address"
 
 systemctl restart network
@@ -132,7 +142,7 @@ systemctl restart frr
 
 apt-get update && apt-get install dhcp-server -y
 
-sed -i "s/DHCPDARGS=/DHCPDARGS='$VLAN_PARENT.200'/g" /etc/susconfig/dhcpd
+sed -i "s/DHCPDARGS=/DHCPDARGS='$VLAN_PARENT.200'/g" /etc/sysconfig/dhcpd
 cat <<'EOF' > /etc/dhcp/dhcp.conf
 option domain-name "au-team.irpo";
 option domain-name-servers 192.168.100.2;

@@ -1,7 +1,10 @@
 #!/bin/bash
+set -euo pipefail
+
+die() { echo "ОШИБКА: $*" >&2; exit 1; }
 
 if [[ $EUID -ne 0 ]]; then
-	echo "Запусти от root" >$2
+	echo "Запусти от root" >&2
 	exit 1
 fi
 
@@ -17,31 +20,40 @@ for iface in $(ls /sys/class/net | sort); do
 	ALL_IFACES+=("$iface")
 done
 
+[[ ${#ALL_IFACES[@]} -ge 2 ]] || die "Нужно минимум 2 сетевых интерфейса, найдено: ${#ALL_IFACES[@]}"
+
 LAN1="${ALL_IFACES[0]}"
 LAN2="${ALL_IFACES[1]}"
 
 echo "Введите hostname: (ISP)"
 read HOSTNAME
+[[ -n "$HOSTNAME" ]] || die "Hostname не может быть пустым"
 
 echo "Введите IP и префикс для LAN1-интерфейса (например 172.16.1.1/28):"
 read LAN1_IP
+[[ -n "$LAN1_IP" ]] || die "IP-адрес LAN1 не может быть пустым"
 
 echo "Введите IP и префикс для LAN2-интерфейса (например 172.16.2.1/28):"
 read LAN2_IP
+[[ -n "$LAN2_IP" ]] || die "IP-адрес LAN2 не может быть пустым"
 
 echo "Введите маршрут для LAN1-интерфейса (default via 172.16.1.2):"
 read LAN1_ROUTE
+[[ -n "$LAN1_ROUTE" ]] || die "Маршрут LAN1 не может быть пустым"
 
 echo "Введите маршрут для LAN2-интерфейса (default via 172.16.2.2):"
 read LAN2_ROUTE
+[[ -n "$LAN2_ROUTE" ]] || die "Маршрут LAN2 не может быть пустым"
 
 echo "Введите подсеть для iptables (172.16.1.0/28):"
 read LAN1_NET
+[[ -n "$LAN1_NET" ]] || die "Подсеть LAN1 не может быть пустой"
 
 echo "Введите подсеть для iptables (172.16.2.0/28):"
 read LAN2_NET
+[[ -n "$LAN2_NET" ]] || die "Подсеть LAN2 не может быть пустой"
 
-hostnamectl set-hostname $HOSTNAME
+hostnamectl set-hostname "$HOSTNAME"
 
 mkdir -p "/etc/net/ifaces/$WAN"
 echo "TYPE=eth" > /etc/net/ifaces/$WAN/options
