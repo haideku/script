@@ -1,9 +1,43 @@
 #!/bin/bash
 
 if [[ $EUID -ne 0 ]]; then
-	echo "Запусти от root" >$2
+	echo "Запусти от root" >&2
 	exit 1
 fi
+
+# --- Input validation helpers ---
+validate_ip_cidr() {
+	local input="$1"
+	if [[ ! "$input" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$ ]]; then
+		echo "Ошибка: неверный формат IP/prefix: $input" >&2
+		exit 1
+	fi
+}
+
+validate_ip() {
+	local input="$1"
+	if [[ ! "$input" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+		echo "Ошибка: неверный формат IP: $input" >&2
+		exit 1
+	fi
+}
+
+validate_route() {
+	local input="$1"
+	if [[ ! "$input" =~ ^default\ via\ [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+		echo "Ошибка: неверный формат маршрута: $input" >&2
+		exit 1
+	fi
+}
+
+validate_hostname() {
+	local input="$1"
+	if [[ ! "$input" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+		echo "Ошибка: неверный hostname: $input" >&2
+		exit 1
+	fi
+}
+# --------------------------------
 
 VLAN_LIST=(
     "100:192.168.100.1/27"
@@ -24,14 +58,17 @@ VLAN_PARENT="$LAN2"
 
 echo "Введите hostname: (hq-rtr.au-team.irpo)"
 read HOSTNAME
+validate_hostname "$HOSTNAME"
 
 echo "Введите IP и префикс для LAN1-интерфейса (например 172.16.1.2/28):"
 read LAN1_IP
+validate_ip_cidr "$LAN1_IP"
 
 echo "Введите маршрут для LAN1-интерфейса (default via 172.16.1.1):"
 read LAN1_ROUTE
+validate_route "$LAN1_ROUTE"
 
-hostnamectl set-hostname $HOSTNAME
+hostnamectl set-hostname "$HOSTNAME"
 
 mkdir -p "/etc/net/ifaces/$LAN1"
 mkdir -p "/etc/net/ifaces/$LAN2"
@@ -58,7 +95,7 @@ for entry in "${VLAN_LIST[@]}"; do
 	echo "$ip_cidr" > "/etc/net/ifaces/$vlan_iface/ipv4address"
 done
 
-echo $'search	au-team.irpo\nnameserver	192.168.100.2' > /etc/net/ifaces/$VLAN_PARENT.100/resolv.conf
+echo $'search\tau-team.irpo\nnameserver\t192.168.100.2' > "/etc/net/ifaces/$VLAN_PARENT.100/resolv.conf"
 
 sed -i 's/^net\.ipv4\.ip_forward = 0/net.ipv4.ip_forward = 1/' /etc/net/sysctl.conf
 if ! grep -q '^net\.ipv4\.ip_forward = 1' /etc/net/sysctl.conf; then
@@ -68,16 +105,19 @@ fi
 systemctl restart network
 
 useradd net_admin
-echo "net_admin:P@ssw0rd"|chpasswd
+echo "Введите пароль для пользователя net_admin:"
+read -s NET_ADMIN_PASS
+echo "net_admin:$NET_ADMIN_PASS" | chpasswd
+unset NET_ADMIN_PASS
 usermod -aG wheel net_admin
-echo "net_admin ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/net_admin
+echo "net_admin ALL=(ALL:ALL) NOPASSWD: /usr/bin/systemctl, /usr/sbin/ip, /usr/sbin/iptables, /usr/sbin/iptables-save" > /etc/sudoers.d/net_admin
 
 
 apt-get update && apt-get dist-upgrade -y
 
 apt-get install iptables -y
 
-iptables -t nat -A POSTROUTING -o $LAN1 -j MASQUERADE
+iptables -t nat -A POSTROUTING -o "$LAN1" -j MASQUERADE
 iptables-save >> /etc/sysconfig/iptables
 systemctl enable --now iptables.service
 
@@ -85,6 +125,7 @@ mkdir -p "/etc/net/ifaces/gre1"
 
 echo "Введите IP br-rtr для gre туннеля: (172.16.2.2)"
 read BR_IP
+validate_ip "$BR_IP"
 
 echo "TYPE=iptun" > /etc/net/ifaces/gre1/options
 echo "TUNTYPE=gre" >> /etc/net/ifaces/gre1/options
@@ -95,6 +136,7 @@ echo "HOST=$LAN1" >> /etc/net/ifaces/gre1/options
 
 echo "Введите IP и префикс для gre туннеля: (10.10.10.1/30)"
 read GRE_IP
+validate_ip_cidr "$GRE_IP"
 echo "$GRE_IP" > "/etc/net/ifaces/gre1/ipv4address"
 
 systemctl restart network
@@ -104,7 +146,9 @@ apt-get install frr -y
 sed -i "s/ospfd=no/ospfd=yes/g" /etc/frr/daemons
 systemctl enable --now frr.service
 
-cat <<'EOF' > /etc/frr/frr.conf
+echo "Введите пароль для OSPF MD5 аутентификации:"
+read -s OSPF_KEY
+cat <<EOF > /etc/frr/frr.conf
 
 frr default trditional
 hostanem hq-rtr.au-team.irpo
@@ -113,7 +157,7 @@ no ipv6 forwarding
 !
 interface gre1
 	ip ospf authentication message-digest
-	ip ospf message-digest-key 1 md5 P@ssw0rd
+	ip ospf message-digest-key 1 md5 $OSPF_KEY
 	no ip ospf passive
 exit
 !
@@ -127,6 +171,7 @@ exit
 !
 
 EOF
+unset OSPF_KEY
 
 systemctl restart frr
 
@@ -156,8 +201,8 @@ echo "server 172.16.1.1 iburst" >> /etc/chrony.conf
 systemctl restart chronyd
 
 
-iptables -t nat -A PREROUTING -i $LAN1 -p tcp --dport 2026 -j DNAT --to-destination 192.168.100.2:2026
-iptables -t nat -A PREROUTING -i $LAN1 -p tcp --dport 8080 -j DNAT --to-destination 192.168.100.2:80
+iptables -t nat -A PREROUTING -i "$LAN1" -p tcp --dport 2026 -j DNAT --to-destination 192.168.100.2:2026
+iptables -t nat -A PREROUTING -i "$LAN1" -p tcp --dport 8080 -j DNAT --to-destination 192.168.100.2:80
 iptables-save >> /etc/sysconfig/iptables
 
 
