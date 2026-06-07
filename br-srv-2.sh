@@ -1,7 +1,7 @@
 #!/bin/bash
 
 if [[ $EUID -ne 0 ]]; then
-	echo "Запусти от root" >$2
+	echo "Запусти от root" >&2
 	exit 1
 fi
 
@@ -14,5 +14,5 @@ done
 LAN1="${ALL_IFACES[0]}"
 LAN2="${ALL_IFACES[1]}"
 
-mkdir -p /etc/net/$LAN1
-mkdir -p /etc/net/$LAN2
+mkdir -p "/etc/net/$LAN1"
+mkdir -p "/etc/net/$LAN2"

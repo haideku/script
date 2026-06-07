@@ -1,9 +1,43 @@
 #!/bin/bash
 
 if [[ $EUID -ne 0 ]]; then
-	echo "Запусти от root" >$2
+	echo "Запусти от root" >&2
 	exit 1
 fi
+
+# --- Input validation helpers ---
+validate_ip_cidr() {
+	local input="$1"
+	if [[ ! "$input" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$ ]]; then
+		echo "Ошибка: неверный формат IP/prefix: $input" >&2
+		exit 1
+	fi
+}
+
+validate_route() {
+	local input="$1"
+	if [[ ! "$input" =~ ^default\ via\ [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+		echo "Ошибка: неверный формат маршрута: $input" >&2
+		exit 1
+	fi
+}
+
+validate_subnet() {
+	local input="$1"
+	if [[ ! "$input" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$ ]]; then
+		echo "Ошибка: неверный формат подсети: $input" >&2
+		exit 1
+	fi
+}
+
+validate_hostname() {
+	local input="$1"
+	if [[ ! "$input" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+		echo "Ошибка: неверный hostname: $input" >&2
+		exit 1
+	fi
+}
+# --------------------------------
 
 WAN=$(ip route show default 2>/dev/null | awk '{print $5; exit}') || true
 if [[ -z "$WAN" ]]; then
@@ -22,31 +56,38 @@ LAN2="${ALL_IFACES[1]}"
 
 echo "Введите hostname: (ISP)"
 read HOSTNAME
+validate_hostname "$HOSTNAME"
 
 echo "Введите IP и префикс для LAN1-интерфейса (например 172.16.1.1/28):"
 read LAN1_IP
+validate_ip_cidr "$LAN1_IP"
 
 echo "Введите IP и префикс для LAN2-интерфейса (например 172.16.2.1/28):"
 read LAN2_IP
+validate_ip_cidr "$LAN2_IP"
 
 echo "Введите маршрут для LAN1-интерфейса (default via 172.16.1.2):"
 read LAN1_ROUTE
+validate_route "$LAN1_ROUTE"
 
 echo "Введите маршрут для LAN2-интерфейса (default via 172.16.2.2):"
 read LAN2_ROUTE
+validate_route "$LAN2_ROUTE"
 
 echo "Введите подсеть для iptables (172.16.1.0/28):"
 read LAN1_NET
+validate_subnet "$LAN1_NET"
 
 echo "Введите подсеть для iptables (172.16.2.0/28):"
 read LAN2_NET
+validate_subnet "$LAN2_NET"
 
-hostnamectl set-hostname $HOSTNAME
+hostnamectl set-hostname "$HOSTNAME"
 
 mkdir -p "/etc/net/ifaces/$WAN"
-echo "TYPE=eth" > /etc/net/ifaces/$WAN/options
-echo "BOOTPROTO=dhcp" >> /etc/net/ifaces/$WAN/options
-echo "ONBOOT=yes" >> /etc/net/ifaces/$WAN/options
+echo "TYPE=eth" > "/etc/net/ifaces/$WAN/options"
+echo "BOOTPROTO=dhcp" >> "/etc/net/ifaces/$WAN/options"
+echo "ONBOOT=yes" >> "/etc/net/ifaces/$WAN/options"
 
 cat "/etc/net/ifaces/$WAN/options"
 

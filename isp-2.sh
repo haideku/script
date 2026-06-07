@@ -1,7 +1,7 @@
 #!/bin/bash
 
 if [[ $EUID -ne 0 ]]; then
-	echo "Запусти от root" >$2
+	echo "Запусти от root" >&2
 	exit 1
 fi
 
@@ -9,7 +9,8 @@ sed -i 's/^pool/#pool/' /etc/chrony.conf
 cat <<'EOF' >> /etc/chrony.conf
 server ntp0.ntp-servers.net iburst prefer minstratum 4
 local stratum 5
-allow 0.0.0.0/0
+allow 172.16.0.0/12
+allow 192.168.0.0/16
 EOF
 
 systemctl restart chronyd
@@ -49,15 +50,4 @@ htpasswd -c /etc/nginx/.htpasswd WEB
 
 
 
-
 systemctl restart nginx
-
-
-
-
-
-
-
-
-
-
