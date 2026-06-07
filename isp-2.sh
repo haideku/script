@@ -1,7 +1,10 @@
 #!/bin/bash
+set -euo pipefail
+
+die() { echo "ОШИБКА: $*" >&2; exit 1; }
 
 if [[ $EUID -ne 0 ]]; then
-	echo "Запусти от root" >$2
+	echo "Запусти от root" >&2
 	exit 1
 fi
 

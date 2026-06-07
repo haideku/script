@@ -1,7 +1,10 @@
 #!/bin/bash
+set -euo pipefail
+
+die() { echo "ОШИБКА: $*" >&2; exit 1; }
 
 if [[ $EUID -ne 0 ]]; then
-	echo "Запусти от root" >$2
+	echo "Запусти от root" >&2
 	exit 1
 fi
 
@@ -11,16 +14,21 @@ for iface in $(ls /sys/class/net | sort); do
 	ALL_IFACES+=("$iface")
 done
 
+[[ ${#ALL_IFACES[@]} -ge 1 ]] || die "Не найдено сетевых интерфейсов"
+
 LAN1="${ALL_IFACES[0]}"
 
 echo "Введите hostname: (br-srv.au-team.irpo)"
 read HOSTNAME
+[[ -n "$HOSTNAME" ]] || die "Hostname не может быть пустым"
 echo "Введите IP и префикс для LAN-интерфейса: (192.168.0.2/28)"
 read LAN_IP
+[[ -n "$LAN_IP" ]] || die "IP-адрес LAN не может быть пустым"
 echo "Введите маршрут для LAN-интерфейса: (default via 192.168.0.1)"
 read LAN_ROUTE
+[[ -n "$LAN_ROUTE" ]] || die "Маршрут LAN не может быть пустым"
 
-hostnamectl set-hostname $HOSTNAME
+hostnamectl set-hostname "$HOSTNAME"
 
 mkdir -p /etc/net/ifaces/$LAN1
 

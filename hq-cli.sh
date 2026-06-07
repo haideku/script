@@ -1,7 +1,10 @@
 #!/bin/bash
+set -euo pipefail
+
+die() { echo "ОШИБКА: $*" >&2; exit 1; }
 
 if [[ $EUID -ne 0 ]]; then
-	echo "Запусти от root" >$2
+	echo "Запусти от root" >&2
 	exit 1
 fi
 
@@ -11,12 +14,15 @@ for iface in $(ls /sys/class/net | sort); do
 	ALL_IFACES+=("$iface")
 done
 
+[[ ${#ALL_IFACES[@]} -ge 1 ]] || die "Не найдено сетевых интерфейсов"
+
 LAN1="${ALL_IFACES[0]}"
 
-echo "Введите hostname: (hq-cli.au-team.irpo"
+echo "Введите hostname: (hq-cli.au-team.irpo)"
 read HOSTNAME
+[[ -n "$HOSTNAME" ]] || die "Hostname не может быть пустым"
 
-hostnamectl set-hostname $HOSTNAME
+hostnamectl set-hostname "$HOSTNAME"
 
 VLAN="$LAN1.200"
 
